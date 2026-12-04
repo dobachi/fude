@@ -149,6 +149,9 @@ let active = null;
  * @param {(op: string) => void} [opts.onTableOp] called after onCommit when
  *   the editor asked for a table operation (see table-structure.js), e.g.
  *   Ctrl+Enter in a cell = add a row below
+ * @param {() => void} [opts.onUndoPast] called after the edit closes when
+ *   undo was asked for with nothing left to undo in the inline editor, so the
+ *   caller can undo the change before it (e.g. the previous cell's edit)
  */
 export function startInlineEdit(opts) {
   commitInlineEdit();
@@ -199,6 +202,11 @@ export function startInlineEdit(opts) {
         : {}),
       ...(opts.onTableOp
         ? { tableOp: (op) => finish(edit, 'commit', true, 0, () => opts.onTableOp(op)) }
+        : {}),
+      // Nothing to undo here: close (the text is unchanged, so this applies
+      // nothing) and let the caller undo what came before.
+      ...(opts.onUndoPast
+        ? { undoPast: () => finish(edit, 'commit', true, 0, opts.onUndoPast) }
         : {}),
     },
     opts.cursor || 0,

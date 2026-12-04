@@ -1,5 +1,6 @@
 // app.js - Main orchestrator
 import * as backend from './backend.js';
+import { undo, redo } from '@codemirror/commands';
 import {
   getContent,
   getCursor,
@@ -817,6 +818,7 @@ async function init() {
       onBlockEdit: handlePreviewBlockEdit,
       onBlockInsert: handlePreviewBlockInsert,
       onTableOp: handlePreviewTableOp,
+      onHistory: handlePreviewHistory,
     });
 
   initPanes();
@@ -833,6 +835,7 @@ async function init() {
     onBlockEdit: handlePreviewBlockEdit,
     onBlockInsert: handlePreviewBlockInsert,
     onTableOp: handlePreviewTableOp,
+    onHistory: handlePreviewHistory,
     // Panes added/closed or focus moved: the buttons follow the active pane.
     onActivePaneChange: () => {
       syncViewModeButtons();
@@ -1491,6 +1494,18 @@ function handlePreviewTaskToggle(line, wasChecked, container) {
   view.dispatch({ changes: change, userEvent: 'input.task-toggle' });
 }
 
+// Ctrl+Z / Ctrl+Y with the preview focused (or Ctrl+Z in an inline editor
+// with nothing left to undo there) → step the pane's source history. Every
+// preview edit is a change to that editor, so this undoes it, wherever the
+// editor itself is (hidden in preview-only mode included).
+function handlePreviewHistory(action, container) {
+  const pane = getPaneByPreviewContainer(container) || getActivePane();
+  const view = pane && pane.editorView;
+  if (!view) return;
+  if (action === 'undo') undo(view);
+  else if (action === 'redo') redo(view);
+}
+
 // Double-click in the preview → edit that block's source in place. The edit
 // is written back as one change to the pane's editor when it finishes, so it
 // is a single undo step there, and everything downstream (dirty state, pane
@@ -1543,6 +1558,7 @@ function handlePreviewBlockEdit({ line, blockEl, word, container, cell, caretAtE
         applyKeymode(inline);
         return inline;
       },
+      onUndoPast: () => handlePreviewHistory('undo', container),
       onCommit: (edited) => {
         if (edited === cellText) return;
         const newBlock = editTableCell(original, cell.row, cell.col, edited);
@@ -1598,6 +1614,7 @@ function handlePreviewBlockEdit({ line, blockEl, word, container, cell, caretAtE
       applyKeymode(inline);
       return inline;
     },
+    onUndoPast: () => handlePreviewHistory('undo', container),
     onCommit: (edited) => apply(edited, edited),
     onCancel: (edited) => {
       if (edited !== original) keepUnappliedEdit(edited);
@@ -1707,6 +1724,7 @@ function handlePreviewBlockInsert({ container, prevEl, nextEl }) {
       applyKeymode(inline);
       return inline;
     },
+    onUndoPast: () => handlePreviewHistory('undo', container),
     onCommit: (edited) => {
       const change = insertBlockChange(text, afterLine, edited);
       if (!change) return;

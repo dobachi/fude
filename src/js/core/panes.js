@@ -31,6 +31,7 @@ let onEditorCreatedCallback = null; // (pane) => void — invoked after createEd
 let onSourceJumpCallback = null; // (line, previewContainer) => void — preview Ctrl+click
 let onFileLinkCallback = null; // (target, previewContainer) => void — preview file link click
 let onActivePaneChangeCallback = null; // (pane) => void — active pane switched or panes changed
+let onHistoryCallback = null; // (action, previewContainer) => void — undo/redo in the preview
 let onTaskToggleCallback = null; // (line, wasChecked, previewContainer) => void — preview checkbox
 let onBlockEditCallback = null; // ({line, blockEl, word, container}) => void — preview dblclick
 let onTableOpCallback = null; // ({container, line, op, row, col}) => void — preview table edge "+"
@@ -48,6 +49,7 @@ export function setCallbacks({
   onBlockEdit,
   onBlockInsert,
   onTableOp,
+  onHistory,
   onActivePaneChange,
 }) {
   onChangeCallback = onChange;
@@ -61,6 +63,7 @@ export function setCallbacks({
   onBlockEditCallback = onBlockEdit;
   onBlockInsertCallback = onBlockInsert;
   onTableOpCallback = onTableOp || null;
+  onHistoryCallback = onHistory || null;
   onActivePaneChangeCallback = onActivePaneChange;
 }
 
@@ -85,6 +88,9 @@ function previewInitOpts() {
     },
     onTableOp: (req) => {
       if (onTableOpCallback) onTableOpCallback(req);
+    },
+    onHistory: (action, container) => {
+      if (onHistoryCallback) onHistoryCallback(action, container);
     },
   };
 }

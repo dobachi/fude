@@ -26,6 +26,7 @@ import {
   indentWithTab,
   history,
   historyKeymap,
+  undoDepth,
   emacsStyleKeymap,
   cursorGroupBackward,
   cursorGroupForward,
@@ -949,7 +950,9 @@ const inlineTheme = EditorView.theme({
  * @param {HTMLElement} parent
  * @param {string} content
  * @param {{commit: () => void, move?: (dir: 1|-1) => void,
- *   moveVertical?: (dir: 1|-1) => void, tableOp?: (op: string) => void}} handlers
+ *   moveVertical?: (dir: 1|-1) => void, tableOp?: (op: string) => void,
+ *   undoPast?: () => void}} handlers  undoPast: Mod-Z with nothing left to
+ *   undo here (the edit has just opened, or is back where it started)
  * @param {number} [cursor] initial caret offset
  * @param {{singleLine?: boolean}} [opts] singleLine: Enter finishes the edit
  *   instead of starting a new line, and Tab / Shift+Tab move (a table cell)
@@ -996,6 +999,14 @@ export function createInlineEditor(parent, content, handlers, cursor = 0, opts =
           keymap.of([
             ...tableOpKeys,
             { key: 'Mod-Enter', run: done },
+            {
+              key: 'Mod-z',
+              run: (v) => {
+                if (!handlers.undoPast || undoDepth(v.state) > 0) return false;
+                handlers.undoPast();
+                return true;
+              },
+            },
             ...(opts.singleLine
               ? [
                   { key: 'Enter', run: moveVertical(1) },

@@ -23,6 +23,7 @@ import {
   tableCellOf,
 } from './preview-edit.js';
 import { attachTableControls } from './preview-table-controls.js';
+import { historyKeyAction } from './history-keys.js';
 import { applySectionNumbers } from './section-numbers.js';
 import { attachInsertButton } from './preview-insert.js';
 import { attachScrollPastEnd, scrollToDocumentEnd } from './scroll-past-end.js';
@@ -314,12 +315,24 @@ export function sourceLineFromElement(el) {
  *     nextEl: Element|null}) => void,
  *   onTableOp?: (req: {container: HTMLElement, line: number, op: string,
  *     row: number, col: number}) => void,
+ *   onHistory?: (action: 'undo'|'redo', container: HTMLElement) => void,
  * }} [opts]
  */
 export function initPreview(container, opts = {}) {
   ensureMd();
   container.setAttribute('tabindex', '0');
   container.addEventListener('keydown', handlePreviewKeys);
+
+  // Undo / redo with the preview focused: the preview's edits live in the
+  // pane's source editor, so its history is the one to step through. Keys in
+  // an open inline editor belong to that editor's own history.
+  container.addEventListener('keydown', (e) => {
+    if (!opts.onHistory || isInsideInlineEditor(e.target)) return;
+    const action = historyKeyAction(e);
+    if (!action) return;
+    e.preventDefault();
+    opts.onHistory(action, container);
+  });
   attachScrollPastEnd(container);
 
   // "+" in the left margin = write a new block here (see preview-insert.js).
