@@ -3335,28 +3335,53 @@ body:has(#app.ai-panel-open) #mode-indicator {
   color: var(--fg-secondary);
 }
 
+/* Two labelled rows, 接続先 and パス, the button at the end of the second
+   (the same layout as Tana's remote view). */
 .setting-remote .remote-open-form {
-  /* The suggestion list hangs below the whole row, at its full width. */
+  /* The suggestion list hangs below the path field, at the form's width. */
   position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 8px;
 }
 
-.setting-remote .remote-open-form select {
+.setting-remote .remote-field-label {
+  margin: 0;
+  font-size: calc(var(--ui-font-size) - 1px);
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+
+.setting-remote .remote-target-wrap {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.setting-remote .remote-target-wrap select {
   flex: 0 1 auto;
   width: auto;
-  max-width: 40%;
+  max-width: 100%;
 }
 
-.setting-remote .remote-open-form #remote-target-host {
+.setting-remote .remote-target-wrap #remote-target-host {
   flex: 1 1 140px;
+  min-width: 0;
 }
 
 .setting-remote .remote-path-wrap {
-  flex: 2 1 220px;
   min-width: 0;
+}
+
+.setting-remote .remote-dest-hint,
+.setting-remote .remote-keys-hint {
+  display: block;
+  margin-top: 6px;
+}
+
+.setting-remote .remote-dest-hint {
+  color: var(--fg-primary);
 }
 
 .setting-remote .remote-path-wrap input {

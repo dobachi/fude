@@ -364,11 +364,12 @@ export async function sshHostCandidates() {
 
 /**
  * What `partial` could be completed to on `host` (null: inside the WSL
- * distro). Resolves to a list of paths; empty when it cannot be asked.
+ * distro `distro`, else the one of WSL integration). Resolves to a list of
+ * paths; empty when it cannot be asked.
  */
-export async function remoteComplete(host, partial) {
+export async function remoteComplete(host, partial, distro = null) {
   if (!isTauriWebview()) return [];
-  return doInvoke('remote_complete', { host: host || null, partial });
+  return doInvoke('remote_complete', { host: host || null, distro: distro || null, partial });
 }
 
 /** The agents connected to this window: `[{ id, host, roots }]`. */
@@ -383,10 +384,14 @@ export async function remoteDisconnect(id) {
   return doInvoke('remote_disconnect', { id });
 }
 
-/** Open `path` inside the WSL distro of WSL integration. Resolves to `{ ok, log }`. */
-export async function wslOpen(path) {
+/**
+ * Open `path` inside the WSL distro `distro` (null: the one of WSL
+ * integration); its fude-cli is put there first if it is missing. Resolves
+ * to `{ ok, log }`.
+ */
+export async function wslOpen(distro, path) {
   if (!isTauriWebview()) throw new Error('デスクトップ版でのみ使えます');
-  return doInvoke('wsl_open', { path });
+  return doInvoke('wsl_open', { distro: distro || null, path });
 }
 
 /**

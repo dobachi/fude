@@ -16,7 +16,7 @@ import {
 export function remoteSectionHtml() {
   return `
     <div class="setting-group setting-remote remote-setup">
-      <p class="remote-lead">ホストの端末（ssh でログインした先）で <code>fude FILE</code> と打って、この Fude に開きたい場合だけ必要な設定です。上の「開く」だけを使うなら、ここは触らなくて構いません。</p>
+      <p class="remote-lead">ホストの端末（ssh でログインした先）や WSL の端末で <code>fude FILE</code> と打って、この Fude に開きたい場合だけ必要な設定です。上の「開く」だけを使うなら、ここは触らなくて構いません（WSL も上の接続先から選べます）。</p>
       <label>ssh ホスト</label>
       <div class="remote-add">
         <input type="text" id="remote-host" list="remote-host-suggest" placeholder="ssh のホスト名（例: k16, user@host）" spellcheck="false" autocomplete="off" />
@@ -31,7 +31,7 @@ export function remoteSectionHtml() {
         <span class="remote-wsl-label">WSL 連携</span>
         <select id="remote-wsl-distro"><option value="">オフ</option></select>
         <span class="remote-wsl-status" id="remote-wsl-status" role="status"></span>
-        <small class="setting-hint">ディストリビューションを選ぶと、WSL の端末や、そこから ssh した先で <code>fude FILE</code> と打ったものが この Fude に開きます（Fude の起動中、WSL の中で中継 <code>fude bridge</code> を自動で動かします）。上の「セットアップ」と「開く」の ssh も、WSL の中のものを使うようになります。</small>
+        <small class="setting-hint">ディストリビューションを選ぶと、WSL の端末や、そこから ssh した先で <code>fude FILE</code> と打ったものが この Fude に開きます（Fude の起動中、WSL の中で中継 <code>fude bridge</code> を自動で動かします）。上の「セットアップ」と ssh ホストを「開く」ときの ssh も、WSL の中のもの（WSL 側の鍵と <code>~/.ssh/config</code>）を使うようになります。WSL の中のフォルダを開くだけなら、この設定は要りません。</small>
       </div>
     </div>`;
 }

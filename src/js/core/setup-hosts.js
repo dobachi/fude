@@ -64,8 +64,38 @@ export function reconnectTargets(conns, host) {
   return { ids, roots };
 }
 
-/** The pseudo-host under which places opened inside WSL are remembered. */
+/**
+ * The pseudo-host under which places opened inside WSL were remembered
+ * before each distro had its own (`wsl:DISTRO`, see wslKey).
+ */
 export const WSL_HOST = 'wsl';
+
+/** The pseudo-host under which places opened inside the WSL `distro` are remembered. */
+export function wslKey(distro) {
+  return `${WSL_HOST}:${String(distro ?? '').trim()}`;
+}
+
+/** The distro a remembered pseudo-host names: `''` for the old plain `wsl`, null for ssh. */
+export function wslDistroOf(key) {
+  const k = String(key ?? '');
+  if (k === WSL_HOST) return '';
+  return k.startsWith(`${WSL_HOST}:`) ? k.slice(WSL_HOST.length + 1) : null;
+}
+
+/**
+ * The line under the open form about what the chosen destination needs.
+ * `dest` is `{ kind: 'ssh', host }`, `{ kind: 'wsl', distro }` or
+ * `{ kind: 'other' }`.
+ */
+export function destinationHint(dest) {
+  if (dest?.kind === 'wsl') {
+    return `Windows 上の WSL（${dest.distro}）の中を開きます。ssh は使いません。初めての時は WSL の中に fude-cli を入れるので、数十秒かかります。`;
+  }
+  if (dest?.kind === 'ssh' && dest.host) {
+    return `パスワード入力なしで ssh ${dest.host} できること（鍵認証・ssh-agent など）が前提です。相手側に fude-cli が無いときは、下の設定の「セットアップ」で入ります。`;
+  }
+  return '~/.ssh/config の Host 名、または user@host を入力してください。';
+}
 
 /** How many remembered places are kept, over all hosts. */
 export const RECENT_MAX = 40;
@@ -104,7 +134,7 @@ export function recentHosts(list) {
   for (const e of clean(list)) {
     const i = e.indexOf(SEP);
     const h = i > 0 ? e.slice(0, i) : '';
-    if (h && h !== WSL_HOST && !hosts.includes(h)) hosts.push(h);
+    if (h && wslDistroOf(h) === null && !hosts.includes(h)) hosts.push(h);
   }
   return hosts;
 }

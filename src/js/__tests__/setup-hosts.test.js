@@ -16,6 +16,9 @@ import {
   SUGGEST_MAX,
   hostSuggestions,
   holdText,
+  wslKey,
+  wslDistroOf,
+  destinationHint,
 } from '../core/setup-hosts.js';
 
 describe('hostError', () => {
@@ -127,7 +130,7 @@ describe('remembered places', () => {
 
 describe('destinations and suggestions', () => {
   it('lists hosts used lately first, then set up, then from the ssh config', () => {
-    const recent = ['box\t/a', 'wsl\t~/x', 'k16\t~/n', 'box\t/b'];
+    const recent = ['box\t/a', 'wsl\t~/x', 'k16\t~/n', 'wsl:Ubuntu\t~/y', 'box\t/b'];
     expect(recentHosts(recent)).toEqual(['box', 'k16']);
     expect(openTargets(recent, ['k16', 'dev'], ['dev', 'git', 'box'])).toEqual([
       'box',
@@ -236,5 +239,31 @@ describe('holdText', () => {
       text: '転送の再接続待ち',
       kind: 'waiting',
     });
+  });
+});
+
+describe('WSL destinations', () => {
+  it('each distro is remembered under a name of its own', () => {
+    expect(wslKey('Ubuntu')).toBe('wsl:Ubuntu');
+    expect(wslKey(' Ubuntu-22.04 ')).toBe('wsl:Ubuntu-22.04');
+    expect(wslDistroOf('wsl:Ubuntu')).toBe('Ubuntu');
+    // The old plain name meant the distro of WSL integration.
+    expect(wslDistroOf('wsl')).toBe('');
+    expect(wslDistroOf('k16')).toBeNull();
+    expect(wslDistroOf('wslbox')).toBeNull();
+    expect(wslDistroOf(undefined)).toBeNull();
+  });
+
+  it('says what the chosen destination needs', () => {
+    const ssh = destinationHint({ kind: 'ssh', host: 'k16' });
+    expect(ssh).toMatch(/ssh k16/);
+    expect(ssh).toMatch(/パスワード入力なし/);
+    const wsl = destinationHint({ kind: 'wsl', distro: 'Ubuntu' });
+    expect(wsl).toMatch(/WSL（Ubuntu）/);
+    expect(wsl).toMatch(/ssh は使いません/);
+    expect(wsl).not.toMatch(/WSL 連携/);
+    expect(destinationHint({ kind: 'other' })).toMatch(/Host 名/);
+    expect(destinationHint({ kind: 'ssh', host: '' })).toMatch(/Host 名/);
+    expect(destinationHint(null)).toMatch(/Host 名/);
   });
 });

@@ -1,7 +1,8 @@
 // remote-view.js - the "リモート接続" view. Three parts, in the order they
-// are needed: open a place on another machine (open-panel.js), the
+// are needed: open a place on an ssh host or inside WSL (open-panel.js), the
 // connections that are up, and — folded away, optional — what makes
-// `fude FILE` typed on a host reach this window (setup-panel.js).
+// `fude FILE` typed on a host or in WSL reach this window (setup-panel.js).
+// Tana's remote view (core/remoteview.js there) follows the same layout.
 import * as backend from '../../backend.js';
 import { remoteSectionHtml, initRemoteSection, initWslSection } from './setup-panel.js';
 import {
@@ -47,12 +48,13 @@ export function mountRemoteView(api, config, onClose, preset = null) {
         <button class="settings-close icon-btn" title="閉じる (Esc)">\u00d7</button>
       </div>
       <div class="settings-body">
+        <p class="remote-lead">ssh で入れるホストや WSL のフォルダ・ファイルを、この Fude で開きます。</p>
         <h3 class="remote-heading">開く</h3>
         ${openSectionHtml()}
         <h3 class="remote-heading">接続中</h3>
         ${connectionsHtml()}
         <details class="remote-optional" id="remote-optional">
-          <summary>ホストの端末から開けるようにする（任意の設定）</summary>
+          <summary>ホストや WSL の端末から <code>fude FILE</code> で開けるようにする（任意の設定）</summary>
           ${remoteSectionHtml()}
         </details>
       </div>
@@ -72,7 +74,7 @@ export function mountRemoteView(api, config, onClose, preset = null) {
     // What was opened appears as a tab behind this view: get out of its way.
     onOpened: onClose,
   });
-  const conns = initConnections(el, api);
+  const conns = initConnections(el, api, { onPick: (c) => open?.pick(c) });
   const setup = initRemoteSection(el, api, config.setup_hosts, {
     onHosts: (h) => open?.setHosts(h),
     recent: config.remote_recent,

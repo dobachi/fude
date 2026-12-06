@@ -935,12 +935,22 @@ fn wsl_distro_in_use() -> Option<String> {
     wsl_route(cfg!(windows), distro.as_deref())
 }
 
-/// The place a request from the remote view names: an ssh host, or the WSL
-/// distro when `host` is absent.
-fn direct_target(host: Option<&str>) -> Result<remote_direct::Target, String> {
-    match host.map(str::trim).filter(|h| !h.is_empty()) {
-        Some(h) => Ok(remote_direct::Target::Ssh(valid_ssh_host(h)?)),
-        None => Ok(remote_direct::Target::Wsl),
+/// The place a request from the remote view names: an ssh host, or, when
+/// `host` is absent, the WSL distro `distro` — else the one of WSL
+/// integration, for a caller that names none.
+fn direct_target(
+    host: Option<&str>,
+    distro: Option<&str>,
+    integration: Option<String>,
+) -> Result<remote_direct::Target, String> {
+    if let Some(h) = host.map(str::trim).filter(|h| !h.is_empty()) {
+        return Ok(remote_direct::Target::Ssh(valid_ssh_host(h)?));
+    }
+    match distro.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => Ok(remote_direct::Target::Wsl(wsl_bridge::valid_distro(d)?)),
+        None => integration
+            .map(remote_direct::Target::Wsl)
+            .ok_or_else(|| "WSL のディストリビューションを選んでください".to_string()),
     }
 }
 
@@ -998,7 +1008,7 @@ fn remote_open(
     host: String,
     path: String,
 ) -> Result<CliOutcome, String> {
-    let target = direct_target(Some(&host))?;
+    let target = direct_target(Some(&host), None, None)?;
     open_direct(
         app,
         window.label(),
@@ -1009,30 +1019,33 @@ fn remote_open(
     )
 }
 
-/// Open `path` inside the WSL distro of WSL integration in this window.
+/// Open `path` inside the WSL distro `distro` (absent: the one of WSL
+/// integration) in this window.
 #[tauri::command(async)]
 fn wsl_open(
     app: tauri::AppHandle,
     window: tauri::Window,
     registry: State<'_, Arc<gui_server::WaitRegistry>>,
     sessions: State<'_, Arc<gui_server::RemoteSessions>>,
+    distro: Option<String>,
     path: String,
 ) -> Result<CliOutcome, String> {
+    let target = direct_target(None, distro.as_deref(), wsl_distro_in_use())?;
     open_direct(
         app,
         window.label(),
         registry.inner(),
         sessions.inner(),
-        remote_direct::Target::Wsl,
+        target,
         &path,
     )
 }
 
 /// What `partial` could be completed to on `host` (absent: in the WSL
-/// distro). Empty when it cannot be asked: completion is only a help.
+/// distro `distro`, else the one of WSL integration). Empty when it cannot be asked: completion is only a help.
 #[tauri::command(async)]
-fn remote_complete(host: Option<String>, partial: String) -> Vec<String> {
-    let Ok(target) = direct_target(host.as_deref()) else {
+fn remote_complete(host: Option<String>, distro: Option<String>, partial: String) -> Vec<String> {
+    let Ok(target) = direct_target(host.as_deref(), distro.as_deref(), wsl_distro_in_use()) else {
         return Vec::new();
     };
     if partial.len() > 4096 || partial.chars().any(|c| c.is_control()) {
@@ -2483,16 +2496,29 @@ mod tests {
 
     #[test]
     fn a_request_from_the_remote_view_names_a_host_or_wsl() {
+        use remote_direct::Target;
+        let wsl = |d: &str| Target::Wsl(d.into());
         assert_eq!(
-            direct_target(Some(" k16 ")).unwrap(),
-            remote_direct::Target::Ssh("k16".into())
+            direct_target(Some(" k16 "), Some("Ubuntu"), None).unwrap(),
+            Target::Ssh("k16".into())
         );
-        assert_eq!(direct_target(None).unwrap(), remote_direct::Target::Wsl);
+        // A distro named wins over the one of WSL integration…
         assert_eq!(
-            direct_target(Some("  ")).unwrap(),
-            remote_direct::Target::Wsl
+            direct_target(None, Some(" Ubuntu "), Some("Debian".into())).unwrap(),
+            wsl("Ubuntu")
         );
-        assert!(direct_target(Some("-oProxyCommand=x")).is_err());
+        assert_eq!(
+            direct_target(Some("  "), Some("Ubuntu"), None).unwrap(),
+            wsl("Ubuntu")
+        );
+        // …which serves a caller that names none; without either, an error.
+        assert_eq!(
+            direct_target(None, None, Some("Debian".into())).unwrap(),
+            wsl("Debian")
+        );
+        assert!(direct_target(None, None, None).is_err());
+        assert!(direct_target(None, Some("-x y"), None).is_err());
+        assert!(direct_target(Some("-oProxyCommand=x"), None, None).is_err());
         // No path means the home directory; a path is one line.
         assert_eq!(valid_remote_path("  ").unwrap(), "~");
         assert_eq!(valid_remote_path(" ~/my notes ").unwrap(), "~/my notes");

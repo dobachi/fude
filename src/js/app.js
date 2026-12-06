@@ -2155,13 +2155,14 @@ async function handleRemoteGoUp() {
   }
   const reach = await reachFor(vaultPath);
   const where = splitRemotePath(parent).path;
-  const label = reach.kind === 'wsl' ? 'WSL' : reach.host;
+  const label =
+    reach.kind === 'wsl' ? `WSL${reach.distro ? `（${reach.distro}）` : ''}` : reach.host;
   showToast(`${label}: ${where} を開いています…`);
   try {
     // The far side then asks this window to show the folder, as any open does.
     const res =
       reach.kind === 'wsl'
-        ? await backend.wslOpen(where)
+        ? await backend.wslOpen(reach.distro, where)
         : await backend.remoteOpen(reach.host, where);
     if (res?.ok) return;
     const why = String(res?.log || '').split('\n')[0];

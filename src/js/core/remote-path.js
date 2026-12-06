@@ -222,7 +222,7 @@ export function connectionFor(path, connections) {
 
 /**
  * How to reach the machine a remote folder is on again, for opening another
- * place there: `{ kind: 'wsl' }`, or `{ kind: 'ssh', host }` — the ssh
+ * place there: `{ kind: 'wsl', distro }` (null: the one of WSL integration), or `{ kind: 'ssh', host }` — the ssh
  * destination this window used when it opened the connection itself, else
  * the name the agent goes by (which ssh may or may not know: `known` tells).
  * Null for anything that is not a remote path.
@@ -231,7 +231,10 @@ export function remoteReach(path, connections) {
   const parts = splitRemotePath(path);
   if (!parts) return null;
   const origin = connectionFor(path, connections)?.origin || '';
-  if (origin === 'wsl') return { kind: 'wsl', known: true };
+  if (origin === 'wsl') return { kind: 'wsl', distro: null, known: true };
+  if (origin.startsWith('wsl:') && origin.length > 4) {
+    return { kind: 'wsl', distro: origin.slice(4), known: true };
+  }
   if (origin.startsWith('ssh:') && origin.length > 4) {
     return { kind: 'ssh', host: origin.slice(4), known: true };
   }

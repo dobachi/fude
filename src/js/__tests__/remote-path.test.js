@@ -139,6 +139,14 @@ describe('moving around on a remote machine', () => {
     });
     expect(remoteReach('remote://home/home/d/Sources/x', conns)).toEqual({
       kind: 'wsl',
+      distro: null,
+      known: true,
+    });
+    // Opened in a distro by name: the same distro again.
+    const named = [{ id: 9, host: 'box', roots: ['/home/d'], origin: 'wsl:Ubuntu' }];
+    expect(remoteReach('remote://box/home/d/x', named)).toEqual({
+      kind: 'wsl',
+      distro: 'Ubuntu',
       known: true,
     });
     // An agent that connected by itself: only its name is known.

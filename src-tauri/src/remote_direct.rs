@@ -24,8 +24,9 @@ const COMPLETE_TIMEOUT_SECS: u32 = 5;
 pub enum Target {
     /// An ssh destination.
     Ssh(String),
-    /// The WSL distro chosen for WSL integration (Windows).
-    Wsl,
+    /// A WSL distro, by name (Windows). Any installed one: WSL integration
+    /// (the bridge) need not be on for it.
+    Wsl(String),
 }
 
 impl Target {
@@ -34,7 +35,7 @@ impl Target {
     pub fn origin(&self) -> String {
         match self {
             Target::Ssh(host) => format!("ssh:{}", host),
-            Target::Wsl => "wsl".to_string(),
+            Target::Wsl(distro) => format!("wsl:{}", distro),
         }
     }
 }
@@ -57,14 +58,28 @@ fn agent_command(words: &str, path: &str) -> String {
     )
 }
 
-/// The same for the WSL distro, whose `fude-cli` is the one WSL integration
-/// keeps in the cache for this app's version.
-fn wsl_agent_command(version: &str, words: &str, path: &str) -> String {
+/// The same for a WSL distro. Its `fude-cli` is the one kept in the cache
+/// for this app's version — the one WSL integration also uses. When
+/// `install`, a distro that does not have it yet gets it first (downloaded
+/// from the release, as the bridge does), so a distro can be opened without
+/// turning integration on. Completion does not install: it must be quick.
+///
+/// Built without quotes or backslashes: the line crosses wsl.exe's own
+/// argument parsing before `sh` reads it.
+fn wsl_agent_command(version: &str, words: &str, path: &str, install: bool) -> String {
+    let run = format!("exec $b {} --hex {}", words, hex(path));
+    let fetch = if install {
+        format!(
+            "test -x $b||{{ echo fude: installing fude-cli {v} into WSL >&2;mkdir -p $d&&curl -fsSL -o $b.tmp {base}/v{v}/fude-cli-linux-$(uname -m)&&chmod 755 $b.tmp&&mv $b.tmp $b;}}||exit 2;",
+            v = version,
+            base = crate::wsl_bridge::RELEASE_BASE
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "exec $HOME/.cache/fude/fude-cli-{} {} --hex {}",
-        version,
-        words,
-        hex(path)
+        "d=$HOME/.cache/fude;b=$d/fude-cli-{};{}{}",
+        version, fetch, run
     )
 }
 
@@ -121,10 +136,10 @@ pub fn command_line(
                 }
             })
         }
-        Target::Wsl => {
-            let distro = wsl_distro.ok_or("WSL 連携でディストリビューションを選んでください")?;
+        Target::Wsl(distro) => {
+            let install = words.starts_with("here");
             let mut args = s(&["-d", distro, "-e", "sh", "-c"]);
-            args.push(wsl_agent_command(version, words, path));
+            args.push(wsl_agent_command(version, words, path, install));
             Ok(("wsl.exe".to_string(), args))
         }
     }
@@ -138,17 +153,22 @@ pub fn failure_hint(target: &Target, log: &str) -> Option<String> {
         || l.contains("fude-cli: command not found")
         || l.contains("no such file or directory") && l.contains("fude-cli-");
     let old = l.contains("unknown option") || l.contains("nothing to open");
-    if !(missing || old) {
+    // The download into a WSL distro failed (no curl, no network).
+    let fetch = matches!(target, Target::Wsl(_)) && l.contains("curl");
+    if !(missing || old || fetch) {
         return None;
     }
     Some(match target {
         Target::Ssh(host) => format!(
-            "{} の fude-cli が{}。下の「端末から開くための設定」で {} を「セットアップ」（登録済みなら「更新」）すると入ります。",
+            "{} の fude-cli が{}。下の「…端末から fude FILE で開けるようにする（任意の設定）」を開き、{} を「セットアップ」（登録済みなら「更新」）すると入ります。",
             host,
             if missing { "ありません" } else { "古い版です" },
             host
         ),
-        Target::Wsl => "WSL の中に、この版の fude-cli がまだありません。「WSL 連携」でディストリビューションを選び直すと入ります。".to_string(),
+        Target::Wsl(distro) => format!(
+            "WSL（{}）の中に、この版の fude-cli を入れられませんでした。WSL の中で curl が使えて、github.com に届くか確かめてください。",
+            distro
+        ),
     })
 }
 
@@ -516,9 +536,10 @@ mod tests {
 
     #[test]
     fn the_distro_itself_is_reached_without_ssh() {
+        // Any distro, whether or not integration runs in one (or another).
         let (program, args) = command_line(
-            &Target::Wsl,
-            Some("Ubuntu"),
+            &Target::Wsl("Ubuntu".into()),
+            Some("Debian"),
             "0.9.0",
             "here --_stdio",
             "~",
@@ -527,18 +548,76 @@ mod tests {
         .unwrap();
         assert_eq!(program, "wsl.exe");
         assert_eq!(
-            args,
-            s(&[
-                "-d",
-                "Ubuntu",
-                "-e",
-                "sh",
-                "-c",
-                "exec $HOME/.cache/fude/fude-cli-0.9.0 here --_stdio --hex 7e",
-            ])
+            &args[..5],
+            s(&["-d", "Ubuntu", "-e", "sh", "-c"]).as_slice()
         );
-        // Without a distro there is nowhere to go.
-        assert!(command_line(&Target::Wsl, None, "0.9.0", "here --_stdio", "~", None).is_err());
+        let line = &args[5];
+        assert!(
+            line.starts_with("d=$HOME/.cache/fude;b=$d/fude-cli-0.9.0;"),
+            "{line}"
+        );
+        // Opening installs the agent first when the distro lacks it…
+        assert!(line.contains("test -x $b||"), "{line}");
+        assert!(
+            line.contains("/v0.9.0/fude-cli-linux-$(uname -m)"),
+            "{line}"
+        );
+        assert!(line.ends_with("exec $b here --_stdio --hex 7e"), "{line}");
+        // …in words wsl.exe passes on as they are.
+        assert!(!line.contains('"') && !line.contains('\\') && !line.contains('\''));
+
+        // Completion only asks: it must not stall on a download.
+        let (_, args) = command_line(
+            &Target::Wsl("Ubuntu".into()),
+            None,
+            "0.9.0",
+            "complete",
+            "~/",
+            Some(5),
+        )
+        .unwrap();
+        assert_eq!(
+            args.last().unwrap(),
+            "d=$HOME/.cache/fude;b=$d/fude-cli-0.9.0;exec $b complete --hex 7e2f"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_wsl_line_installs_then_runs_the_agent() {
+        // The line itself, run by sh with a stand-in curl and HOME.
+        let dir = std::env::temp_dir().join(format!("fude-wsl-line-{}", std::process::id()));
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let curl = bin.join("curl");
+        std::fs::write(
+            &curl,
+            "#!/bin/sh\nwhile [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=$2; shift; done\nprintf '#!/bin/sh\\necho agent \"$@\"\\n' > \"$out\"\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let line = wsl_agent_command("0.9.0", "here --_stdio", "~", true);
+        let run = || {
+            Command::new("sh")
+                .arg("-c")
+                .arg(&line)
+                .env("HOME", &dir)
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .output()
+                .unwrap()
+        };
+        let out = run();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "agent here --_stdio --hex 7e"
+        );
+        assert!(String::from_utf8_lossy(&out.stderr).contains("installing fude-cli 0.9.0"));
+        // Once there, nothing is downloaded again.
+        let out = run();
+        assert!(String::from_utf8_lossy(&out.stderr).is_empty(), "{out:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -551,12 +630,15 @@ mod tests {
         );
         let h = failure_hint(&k16, "fude-cli: unknown option '--_stdio'").unwrap();
         assert!(h.contains("古い版") && h.contains("更新"), "{h}");
+        let ubuntu = Target::Wsl("Ubuntu".into());
         let h = failure_hint(
-            &Target::Wsl,
-            "sh: 1: exec: /home/u/.cache/fude/fude-cli-0.9.0: not found\nNo such file or directory: fude-cli-0.9.0",
+            &ubuntu,
+            "fude: installing fude-cli 0.9.0 into WSL\nsh: 1: curl: not found",
         )
         .unwrap();
-        assert!(h.contains("WSL 連携"), "{h}");
+        assert!(h.contains("Ubuntu") && h.contains("curl"), "{h}");
+        // The same words from an ssh host are not about a download.
+        assert_eq!(failure_hint(&k16, "curl: (6) Could not resolve host"), None);
         // Anything else is the far side's own, complete, explanation.
         assert_eq!(
             failure_hint(&k16, "fude-cli: /nope: no such file or directory"),
@@ -780,7 +862,7 @@ done"#,
         assert_eq!(listed[0].1, "k16");
         assert_eq!(listed[0].3.as_deref(), Some("ssh:k16"));
         assert_eq!(Target::Ssh("me@k16".into()).origin(), "ssh:me@k16");
-        assert_eq!(Target::Wsl.origin(), "wsl");
+        assert_eq!(Target::Wsl("Ubuntu".into()).origin(), "wsl:Ubuntu");
 
         assert!(sessions.hang_up(listed[0].0));
         let ended = tmp.path().join("agent.sh.ended");

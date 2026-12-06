@@ -8,6 +8,8 @@ import {
   createRecentStore,
   rootsText,
   splitForDisplay,
+  connectionLabel,
+  connectionDestination,
 } from '../features/remote/open-panel.js';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -35,7 +37,9 @@ function mount({
       return r ?? { ok: true, log: '' };
     }),
     wslOpen: vi.fn(async () => wslOpen ?? { ok: true, log: '' }),
-    remoteComplete: vi.fn(async (host, partial) => completions[`${host}|${partial}`] ?? []),
+    remoteComplete: vi.fn(
+      async (host, partial, distro) => completions[`${host ?? distro}|${partial}`] ?? [],
+    ),
     getConfig: vi.fn(async () => ({ theme: 'dark' })),
     saveConfig: vi.fn(async (c) => {
       saved.push(c);
@@ -109,14 +113,87 @@ describe('open section: destination', () => {
     expect(targets()).toEqual(['box', 'git', 'k16', '別のホストを入力…']);
   });
 
-  it('WSL is a destination only where integration names a distro', () => {
-    const { api, targets } = mount();
-    api.setWsl({ supported: true, distro: null });
-    expect(targets()).not.toContain('WSL（Ubuntu）');
+  it('every WSL distro is a destination, integration on or not', () => {
+    const { api, targets, root } = mount();
+    api.setWsl({ supported: true, distros: ['Ubuntu', 'Debian'], distro: null });
+    expect(targets()).toEqual(['k16', 'WSL（Ubuntu）', 'WSL（Debian）', '別のホストを入力…']);
+    // Grouped, so ssh hosts and this PC's WSL are told apart.
+    const groups = [...root.querySelectorAll('#remote-target optgroup')].map((g) => g.label);
+    expect(groups).toEqual(['ssh ホスト', 'WSL（この PC）']);
+    // A status without the list (after integration changed) keeps it.
     api.setWsl({ supported: true, distro: 'Ubuntu', running: false });
-    expect(targets()).toEqual(['k16', 'WSL（Ubuntu）', '別のホストを入力…']);
+    expect(targets()).toEqual(['k16', 'WSL（Ubuntu）', 'WSL（Debian）', '別のホストを入力…']);
     api.setWsl({ supported: false, distro: 'Ubuntu' });
     expect(targets()).toEqual(['k16', '別のホストを入力…']);
+    expect(root.querySelector('#remote-target optgroup')).toBeNull();
+  });
+
+  it('says under the form what the chosen destination needs', () => {
+    const { api, $ } = mount();
+    expect($('#remote-dest-hint').textContent).toMatch(/ssh k16/);
+    api.setWsl({ supported: true, distros: ['Ubuntu'] });
+    $('#remote-target').value = 'wsl:Ubuntu';
+    $('#remote-target').dispatchEvent(new Event('change'));
+    expect($('#remote-dest-hint').textContent).toMatch(/WSL（Ubuntu）の中を開きます/);
+    $('#remote-target').value = 'other';
+    $('#remote-target').dispatchEvent(new Event('change'));
+    expect($('#remote-dest-hint').textContent).toMatch(/Host 名/);
+  });
+
+  it('a one-line place pasted into the path splits into host and path', async () => {
+    const { $, targets } = mount();
+    $('#remote-open-path').value = 'ssh://me@box/srv/docs';
+    $('#remote-open-path').dispatchEvent(new Event('input'));
+    expect($('#remote-target').value).toBe('ssh:me@box');
+    expect(targets()[0]).toBe('me@box');
+    expect($('#remote-open-path').value).toBe('/srv/docs');
+    expect($('#remote-open-status').textContent).toMatch(/1 行指定/);
+  });
+
+  it('a one-line place typed as "another host" splits too', () => {
+    const { $ } = mount();
+    $('#remote-target').value = 'other';
+    $('#remote-target').dispatchEvent(new Event('change'));
+    $('#remote-target-host').value = 'k16:~/notes';
+    $('#remote-target-host').dispatchEvent(new Event('input'));
+    expect($('#remote-target').value).toBe('ssh:k16');
+    expect($('#remote-target-host').style.display).toBe('none');
+    expect($('#remote-open-path').value).toBe('~/notes');
+  });
+
+  it('a one-line place with a port is refused with the reason', () => {
+    const { $ } = mount();
+    $('#remote-open-path').value = 'ssh://box:2222/srv';
+    $('#remote-open-path').dispatchEvent(new Event('input'));
+    expect($('#remote-open-status').dataset.kind).toBe('error');
+    expect($('#remote-open-status').textContent).toMatch(/ポート 2222/);
+    expect($('#remote-target').value).toBe('ssh:k16');
+  });
+
+  it('an ordinary path is not taken for a one-line place', () => {
+    const { $ } = mount();
+    for (const p of ['~/notes', '/srv/a:b', 'notes']) {
+      $('#remote-open-path').value = p;
+      $('#remote-open-path').dispatchEvent(new Event('input'));
+      expect($('#remote-target').value).toBe('ssh:k16');
+      expect($('#remote-open-path').value).toBe(p);
+    }
+  });
+
+  it('a connection picked from the list becomes the destination', () => {
+    const { api, $, targets } = mount();
+    api.setWsl({ supported: true, distros: ['Ubuntu'] });
+    api.pick({ id: 1, host: 'box', roots: ['/srv/docs'], origin: 'ssh:me@box' });
+    expect($('#remote-target').value).toBe('ssh:me@box');
+    expect(targets()).toContain('me@box');
+    expect($('#remote-open-path').value).toBe('/srv/docs/');
+    api.pick({ id: 2, host: 'pc', roots: ['/home/d/'], origin: 'wsl:Ubuntu' });
+    expect($('#remote-target').value).toBe('wsl:Ubuntu');
+    expect($('#remote-open-path').value).toBe('/home/d/');
+    // One that connected by itself goes by the name it gave.
+    api.pick({ id: 3, host: 'k16', roots: [] });
+    expect($('#remote-target').value).toBe('ssh:k16');
+    expect($('#remote-open-path').value).toBe('~');
   });
 
   it('starts where it was asked to, even on a host not yet listed', () => {
@@ -129,11 +206,48 @@ describe('open section: destination', () => {
     expect($('#remote-open-path').value).toBe('/srv/docs/');
   });
 
-  it('a WSL start waits for the distro to be known, then takes it', () => {
-    const { api, $ } = mount({ preset: { kind: 'wsl', path: '~/Sources/' } });
+  it('a WSL start waits for the distros to be known, then takes its own', () => {
+    const { api, $ } = mount({ preset: { kind: 'wsl', distro: 'Debian', path: '~/Sources/' } });
     expect($('#remote-target').value).toBe('ssh:k16');
-    api.setWsl({ supported: true, distro: 'Ubuntu' });
-    expect($('#remote-target').value).toBe('wsl');
+    api.setWsl({ supported: true, distros: ['Ubuntu', 'Debian'], distro: null });
+    expect($('#remote-target').value).toBe('wsl:Debian');
+    expect($('#remote-open-path').value).toBe('~/Sources/');
+  });
+
+  it('a WSL start naming no distro takes the one of integration, else the first', () => {
+    const a = mount({ preset: { kind: 'wsl', path: '~' } });
+    a.api.setWsl({ supported: true, distros: ['Ubuntu', 'Debian'], distro: 'Debian' });
+    expect(a.$('#remote-target').value).toBe('wsl:Debian');
+    const b = mount({ preset: { kind: 'wsl', path: '~' } });
+    b.api.setWsl({ supported: true, distros: ['Ubuntu', 'Debian'], distro: null });
+    expect(b.$('#remote-target').value).toBe('wsl:Ubuntu');
+  });
+
+  it('a WSL start whose distros come late still gets its own path', () => {
+    const { api, $ } = mount({
+      recent: ['k16\t~/n'],
+      preset: { kind: 'wsl', distro: 'Ubuntu', path: '/home/d/' },
+    });
+    expect($('#remote-open-path').value).toBe('~/n');
+    api.setWsl({ supported: true, distros: ['Ubuntu'] });
+    expect($('#remote-target').value).toBe('wsl:Ubuntu');
+    expect($('#remote-open-path').value).toBe('/home/d/');
+  });
+
+  it('a destination the user picked stays when the distros arrive', () => {
+    const { api, $ } = mount({ recent: ['wsl:Ubuntu\t~/w', 'k16\t~/n'] });
+    $('#remote-target').value = 'ssh:k16';
+    $('#remote-target').dispatchEvent(new Event('change'));
+    api.setWsl({ supported: true, distros: ['Ubuntu'] });
+    expect($('#remote-target').value).toBe('ssh:k16');
+    expect($('#remote-open-path').value).toBe('~/n');
+  });
+
+  it('starts on the WSL distro used last', () => {
+    const { api, $ } = mount({ recent: ['wsl:Debian\t~/w', 'k16\t~/n'] });
+    api.setWsl({ supported: true, distros: ['Ubuntu', 'Debian'] });
+    expect($('#remote-target').value).toBe('wsl:Debian');
+    expect($('#remote-open-path').value).toBe('~/w');
   });
 
   it('picking another destination lets go of the one asked for', () => {
@@ -201,17 +315,19 @@ describe('open section: opening', () => {
     expect(backend.remoteOpen).toHaveBeenCalledWith('k16', '~/x');
   });
 
-  it('WSL goes through wslOpen and is remembered under wsl', async () => {
+  it('WSL goes through wslOpen with its distro and is remembered under it', async () => {
     const { api, backend, saved, $ } = mount();
-    api.setWsl({ supported: true, distro: 'Ubuntu', running: true });
-    $('#remote-target').value = 'wsl';
+    api.setWsl({ supported: true, distros: ['Ubuntu'], distro: null });
+    $('#remote-target').value = 'wsl:Ubuntu';
     $('#remote-target').dispatchEvent(new Event('change'));
     $('#remote-open-path').value = '~/Sources';
     $('#remote-open-btn').click();
+    // The first time puts fude-cli there: say it may take a while.
+    expect($('#remote-open-status').textContent).toMatch(/WSL（Ubuntu）.*数十秒/);
     await flush();
-    expect(backend.wslOpen).toHaveBeenCalledWith('~/Sources');
+    expect(backend.wslOpen).toHaveBeenCalledWith('Ubuntu', '~/Sources');
     expect(backend.remoteOpen).not.toHaveBeenCalled();
-    expect(saved[0].remote_recent).toEqual(['wsl\t~/Sources']);
+    expect(saved[0].remote_recent).toEqual(['wsl:Ubuntu\t~/Sources']);
   });
 
   it('a failure shows what the far side said, keeps the path, and stays', async () => {
@@ -253,7 +369,7 @@ describe('open section: path completion', () => {
     'k16|~/S': ['~/Sandbox/', '~/Sources/', '~/Summary.md'],
     'k16|~/So': ['~/Sources/'],
     'k16|~/Sources/': ['~/Sources/fude/', '~/Sources/readme.md'],
-    'null|~/S': ['~/Stuff/'],
+    'Ubuntu|~/S': ['~/Stuff/'],
   };
 
   beforeEach(() => {
@@ -263,7 +379,7 @@ describe('open section: path completion', () => {
   it('asks the chosen host as the path is typed and lists the answers', async () => {
     const { backend, suggestions, type, $ } = mount({ completions });
     await type('~/S');
-    expect(backend.remoteComplete).toHaveBeenCalledWith('k16', '~/S');
+    expect(backend.remoteComplete).toHaveBeenCalledWith('k16', '~/S', null);
     expect(suggestions()).toEqual(['~/Sandbox/', '~/Sources/', '~/Summary.md']);
     expect($('#remote-open-path').getAttribute('aria-expanded')).toBe('true');
   });
@@ -276,11 +392,11 @@ describe('open section: path completion', () => {
 
   it('asks inside WSL when that is the destination', async () => {
     const { api, backend, suggestions, type, $ } = mount({ completions });
-    api.setWsl({ supported: true, distro: 'Ubuntu' });
-    $('#remote-target').value = 'wsl';
+    api.setWsl({ supported: true, distros: ['Ubuntu'] });
+    $('#remote-target').value = 'wsl:Ubuntu';
     $('#remote-target').dispatchEvent(new Event('change'));
     await type('~/S');
-    expect(backend.remoteComplete).toHaveBeenLastCalledWith(null, '~/S');
+    expect(backend.remoteComplete).toHaveBeenLastCalledWith(null, '~/S', 'Ubuntu');
     expect(suggestions()).toEqual(['~/Stuff/']);
   });
 
@@ -416,7 +532,7 @@ describe('open section: path completion', () => {
 });
 
 describe('connections', () => {
-  function mountConns(lists) {
+  function mountConns(lists, onPick) {
     document.body.innerHTML = `<div id="root">${connectionsHtml()}</div>`;
     const root = document.getElementById('root');
     let n = 0;
@@ -424,7 +540,7 @@ describe('connections', () => {
       remoteConnections: vi.fn(async () => lists[Math.min(n++, lists.length - 1)]),
       remoteDisconnect: vi.fn(async () => true),
     };
-    const api = initConnections(root, backend, { interval: 0 });
+    const api = initConnections(root, backend, { interval: 0, onPick });
     const rows = () =>
       [...root.querySelectorAll('.remote-connection-row')].map((r) => [
         r.querySelector('.remote-host-name').textContent,
@@ -487,6 +603,31 @@ describe('connections', () => {
     await vi.advanceTimersByTimeAsync(3000);
     expect(backend.remoteConnections).toHaveBeenCalledTimes(3);
     vi.useRealTimers();
+  });
+
+  it('names a WSL connection by its distro', async () => {
+    const { rows } = mountConns([
+      [
+        { id: 3, host: 'pc', roots: ['/home/d'], origin: 'wsl:Ubuntu' },
+        { id: 4, host: 'k16', roots: ['/n'], origin: 'ssh:me@k16' },
+      ],
+    ]);
+    await flush();
+    expect(rows()).toEqual([
+      ['WSL（Ubuntu）', '/home/d'],
+      ['me@k16', '/n'],
+    ]);
+    expect(connectionLabel({ host: 'pc', origin: 'wsl' })).toBe('pc');
+    expect(connectionDestination({ host: 'k16' })).toEqual({ kind: 'ssh', host: 'k16' });
+  });
+
+  it('「開く」 hands the connection to the open section', async () => {
+    const onPick = vi.fn();
+    const one = { id: 3, host: 'k16', roots: ['/n'], origin: 'ssh:k16' };
+    const { root } = mountConns([[one]], onPick);
+    await flush();
+    root.querySelector('.remote-pick').click();
+    expect(onPick).toHaveBeenCalledWith(one);
   });
 
   it('names a connection that announced no place', () => {

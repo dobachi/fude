@@ -126,12 +126,22 @@ describe('backend module (Tauri mode)', () => {
     expect(mockInvoke).toHaveBeenCalledWith('remote_open', { host: 'k16', path: '~/notes' });
     await mod.sshHostCandidates();
     expect(mockInvoke).toHaveBeenCalledWith('ssh_host_candidates');
-    await mod.wslOpen('/srv');
-    expect(mockInvoke).toHaveBeenCalledWith('wsl_open', { path: '/srv' });
+    await mod.wslOpen('Ubuntu', '/srv');
+    expect(mockInvoke).toHaveBeenCalledWith('wsl_open', { distro: 'Ubuntu', path: '/srv' });
+    await mod.wslOpen(null, '~');
+    expect(mockInvoke).toHaveBeenCalledWith('wsl_open', { distro: null, path: '~' });
     await mod.remoteComplete('k16', '~/S');
-    expect(mockInvoke).toHaveBeenCalledWith('remote_complete', { host: 'k16', partial: '~/S' });
-    await mod.remoteComplete(null, '');
-    expect(mockInvoke).toHaveBeenCalledWith('remote_complete', { host: null, partial: '' });
+    expect(mockInvoke).toHaveBeenCalledWith('remote_complete', {
+      host: 'k16',
+      distro: null,
+      partial: '~/S',
+    });
+    await mod.remoteComplete(null, '', 'Ubuntu');
+    expect(mockInvoke).toHaveBeenCalledWith('remote_complete', {
+      host: null,
+      distro: 'Ubuntu',
+      partial: '',
+    });
     await mod.remoteConnections();
     expect(mockInvoke).toHaveBeenCalledWith('remote_connections');
     await mod.remoteDisconnect(7);
